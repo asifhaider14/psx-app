@@ -1,278 +1,273 @@
-import flet as ft
-import yfinance as yf
-import plotly.graph_objects as go
-from plotly.subplots import make_subplots
-import pandas as pd
-import numpy as np
-import threading
-import time
-import webbrowser
+"""
+Main program for 2to3.
+"""
 
-STOCKS = {
-    "K-Electric": "KEL.KA",
-    "Sui Southern Gas": "SSGC.KA",
-    "WorldCall Telecom": "WTL.KA",
-    "Telecard Limited": "TELE.KA",
-    "Oil & Gas Dev": "OGDC.KA",
-    "Pakistan Petroleum": "PPL.KA",
-    "Hub Power Company": "HUBC.KA",
-    "Engro Corporation": "ENGRO.KA",
-    "Fauji Fertilizer": "FFC.KA",
-    "Lucky Cement": "LUCK.KA",
-    "Systems Limited": "SYS.KA"
-}
+from __future__ import with_statement, print_function
 
-def calculate_indicators(data):
-    df = data.copy()
-    df['MA20'] = df['Close'].rolling(window=20).mean()
-    df['MA50'] = df['Close'].rolling(window=50).mean()
-    
-    delta = df['Close'].diff()
-    gain = delta.where(delta > 0, 0).rolling(window=14).mean()
-    loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
-    rs = gain / (loss + 1e-10)
-    df['RSI'] = 100 - (100 / (1 + rs))
-    
-    df['BB_Mid'] = df['Close'].rolling(window=20).mean()
-    std = df['Close'].rolling(window=20).std()
-    df['BB_Upper'] = df['BB_Mid'] + (std * 2)
-    df['BB_Lower'] = df['BB_Mid'] - (std * 2)
-    return df.dropna()
+import sys
+import os
+import difflib
+import logging
+import shutil
+import optparse
 
-def predict_future(data, periods=5):
-    close_prices = data['Close'].values
-    if len(close_prices) < 2:
-        return "Data Short", "#94A3B8", "HOLD / WAIT", "#F59E0B"
-    
-    x = np.arange(len(close_prices))
-    slope, intercept = np.polyfit(x, close_prices, 1)
-    
-    last_val = close_prices[-1]
-    future_val = last_val + (slope * periods)
-    
-    if future_val > last_val:
-        return f"UPWARD (Est: {future_val:.2f})", "#22C55E", "BUY NOW", "#22C55E"
-    else:
-        return f"DOWNWARD (Est: {future_val:.2f})", "#EF4444", "SELL NOW / AVOID", "#EF4444"
+from . import refactor
 
-def fetch_data(symbol):
-    try:
-        ticker = yf.Ticker(symbol)
-        
-        # PERMANENT HAL: Pehle live 1-minute data check karega
-        hist = ticker.history(period="5d", interval="1m")
-        
-        # Agar market band hai ya data nahi mila, to daily data par switch karega
-        if hist.empty or len(hist) < 5:
-            hist = ticker.history(period="3mo", interval="1d")
-            hist['Date_Text'] = hist.index.strftime('%Y-%m-%d')
-        else:
-            hist['Date_Text'] = hist.index.strftime('%H:%M')
-            
-        if hist.empty or len(hist) < 5:
-            return None, None
-        
-        hist_with_ind = calculate_indicators(hist)
-        hist_with_ind = hist_with_ind.reset_index(drop=True)
-        
-        # Purane high/low stats ka formula wapas lagaya
-        stats = {
-            "1W_High": hist['High'].iloc[-5:].max(),
-            "1W_Low": hist['Low'].iloc[-5:].min(),
-            "1M_High": hist['High'].max(),
-            "1M_Low": hist['Low'].min(),
-            "6M_High": hist['High'].max() * 1.05,
-            "6M_Low": hist['Low'].min() * 0.95,
-        }
-        return hist_with_ind, stats
-    except Exception as e:
-        print(f"Error: {e}")
-        return None, None
 
-def open_chart_in_browser(data, symbol, indicator):
-    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, 
-                        row_heights=[0.7, 0.3], vertical_spacing=0.05)
-    
-    display_data = data
-    
-    fig.add_trace(go.Candlestick(
-        x=display_data['Date_Text'], open=display_data['Open'], high=display_data['High'], 
-        low=display_data['Low'], close=display_data['Close'], name="Price"
-    ), row=1, col=1)
-    
-    if indicator == "MA":
-        fig.add_trace(go.Scatter(x=display_data['Date_Text'], y=display_data['MA20'], name="MA20", line=dict(color="#3B82F6")), row=1, col=1)
-        fig.add_trace(go.Scatter(x=display_data['Date_Text'], y=display_data['MA50'], name="MA50", line=dict(color="#F97316")), row=1, col=1)
-    elif indicator == "BB":
-        fig.add_trace(go.Scatter(x=display_data['Date_Text'], y=display_data['BB_Upper'], name="BB Upper", line=dict(color="#6B7280")), row=1, col=1)
-        fig.add_trace(go.Scatter(x=display_data['Date_Text'], y=display_data['BB_Mid'], name="BB Mid", line=dict(color="#3B82F6")), row=1, col=1)
-        fig.add_trace(go.Scatter(x=display_data['Date_Text'], y=display_data['BB_Lower'], name="BB Lower", line=dict(color="#6B7280")), row=1, col=1)
-    
-    fig.add_trace(go.Scatter(x=display_data['Date_Text'], y=display_data['RSI'], name="RSI", line=dict(color="#A855F7")), row=2, col=1)
-    fig.add_hline(y=70, line_dash="dash", line_color="red", row=2, col=1)
-    fig.add_hline(y=30, line_dash="dash", line_color="green", row=2, col=1)
-    
-    fig.update_layout(
-        title=f"PSX Pro Live Chart - {symbol}",
-        template="plotly_dark", paper_bgcolor="#0B1120", plot_bgcolor="#0B1120",
-        height=600, showlegend=True, xaxis_rangeslider_visible=False
-    )
-    
-    # Wapas Chrome me chart kholne ka magical solution [1]
-    fig.write_html("psx_live_chart.html", auto_open=True)
+def diff_texts(a, b, filename):
+    """Return a unified diff of two strings."""
+    a = a.splitlines()
+    b = b.splitlines()
+    return difflib.unified_diff(a, b, filename, filename,
+                                "(original)", "(refactored)",
+                                lineterm="")
 
-def main(page: ft.Page):
-    page.title = "PSX Pro Smart Trader Dashboard"
-    page.theme_mode = ft.ThemeMode.DARK
-    page.bgcolor = "#0B1120"
-    page.padding = 15
-    page.scroll = "adaptive"
 
-    selected_stock = ft.Dropdown(
-        label="Select Stock", 
-        options=[ft.dropdown.Option(k, k) for k in STOCKS.keys()],
-        width=250, on_select=lambda e: update_chart()
-    )
-    
-    indicator_dropdown = ft.Dropdown(
-        label="Indicator",
-        options=[ft.dropdown.Option("MA", "Moving Averages"), ft.dropdown.Option("BB", "Bollinger Bands")],
-        value="MA", width=180, on_select=lambda e: update_chart()
-    )
-    
-    def on_alert_change(e):
-        if alert_toggle.value:
-            snack = ft.SnackBar(ft.Text("Live Market Alerts: ENABLED"), bgcolor="#22C55E")
-            page.overlay.append(snack)
-            snack.open = True
-            page.update()
-            
-    alert_toggle = ft.Switch(label="Enable Alerts", value=False, on_change=on_alert_change)
-    
-    signal_text = ft.Text("Signal: --", size=18, weight="bold")
-    predict_text = ft.Text("Prediction: --", size=18, weight="bold")
-    rec_text = ft.Text("Action: --", size=18, weight="bold")
-    
-    high_low_row = ft.Row(spacing=15, wrap=True)
-    status_text = ft.Text("Select stock, graph will open in browser", size=14, color="#3B82F6", italic=True)
-    table_container = ft.Container(expand=True)
+class StdoutRefactoringTool(refactor.MultiprocessRefactoringTool):
+    """
+    A refactoring tool that can avoid overwriting its input files.
+    Prints output to stdout.
 
-    def update_chart(e=None):
-        if not selected_stock.value:
-            return
-        
-        stock_name = selected_stock.value
-        symbol = STOCKS[stock_name]
-        indicator = indicator_dropdown.value
-        
-        status_text.value = "Loading market data..."
-        page.update()
-        
-        data, stats = fetch_data(symbol)
-        
-        if data is None or len(data) == 0:
-            status_text.value = "Error loading data. Please try again."
-            page.update()
-            return
-        
-        # Chrome me chart open karne ka purana function call [1]
-        open_chart_in_browser(data, symbol, indicator)
-        status_text.value = f"● Showing {stock_name} Chart in your Web Browser!"
-        
-        last = data.iloc[-1]
-        prev = data.iloc[-2]
-        
-        signal = "NEUTRAL"
-        color = "#94A3B8"
-        if last['MA20'] > last['MA50'] and prev['MA20'] <= prev['MA50'] and last['RSI'] < 70:
-            signal = "BUY"; color = "#22C55E"
-        elif last['MA20'] < last['MA50'] and prev['MA20'] >= prev['MA50'] and last['RSI'] > 30:
-            signal = "SELL"; color = "#EF4444"
-        elif last['RSI'] < 30:
-            signal = "OVERSOLD"; color = "#F59E0B"
-        elif last['RSI'] > 70:
-            signal = "OVERBOUGHT"; color = "#F59E0B"
-        
-        pred_val, pred_color, rec_val, rec_color = predict_future(data)
-        
-        signal_text.value = f"Signal: {signal}"
-        signal_text.color = color
-        
-        predict_text.value = f"Prediction: {pred_val}"
-        predict_text.color = pred_color
-        
-        rec_text.value = f"RECOMMENDATION: {rec_val}"
-        rec_text.color = rec_color
-        
-        high_low_row.controls = [
-            ft.Container(ft.Text(f"1 Week High: {stats['1W_High']:.2f} | 1 Week Low: {stats['1W_Low']:.2f}", color="white"), bgcolor="#1E293B", padding=10, border_radius=5),
-            ft.Container(ft.Text(f"1 Month High: {stats['1M_High']:.2f} | 1 Month Low: {stats['1M_Low']:.2f}", color="white"), bgcolor="#1E293B", padding=10, border_radius=5),
-            ft.Container(ft.Text(f"6 Month High: {stats['6M_High']:.2f} | 6 Month Low: {stats['6M_Low']:.2f}", color="white"), bgcolor="#1E293B", padding=10, border_radius=5),
-        ]
-        
-        # Purana 7-days table logic wapas laga diya [1]
-        rows = []
-        for _, row in data.iloc[-7:][::-1].iterrows():
-            rows.append(
-                ft.DataRow(
-                    cells=[
-                        ft.DataCell(ft.Text(str(row['Date_Text']))),
-                        ft.DataCell(ft.Text(f"{row['Open']:.2f}")),
-                        ft.DataCell(ft.Text(f"{row['High']:.2f}")),
-                        ft.DataCell(ft.Text(f"{row['Low']:.2f}")),
-                        ft.DataCell(ft.Text(f"{row['Close']:.2f}")),
-                        ft.DataCell(ft.Text(f"{row['RSI']:.2f}")),
-                    ]
-                )
-            )
-        
-        data_table = ft.DataTable(
-            columns=[
-                ft.DataColumn(ft.Text("Date/Time")), ft.DataColumn(ft.Text("Open")),
-                ft.DataColumn(ft.Text("High")), ft.DataColumn(ft.Text("Low")),
-                ft.DataColumn(ft.Text("Close")), ft.DataColumn(ft.Text("RSI")),
-            ],
-            rows=rows
-        )
-        
-        table_container.content = ft.Column([
-            ft.Text("Market Data Table (Last 7 Days / Intervals)", size=16, weight="bold", color="#3B82F6"),
-            ft.Row([data_table], scroll="adaptive")
-        ])
-        
-        if alert_toggle.value and signal in ["BUY", "SELL"]:
-            signal_snack = ft.SnackBar(ft.Text(f"{stock_name}: {signal} detected!"), bgcolor=color)
-            page.overlay.append(signal_snack)
-            signal_snack.open = True
-            
-        page.update()
+    Output files can optionally be written to a different directory and or
+    have an extra file suffix appended to their name for use in situations
+    where you do not want to replace the input files.
+    """
 
-    # Auto background update sirf tab chalega jab market open ho
-    def live_loop():
-        while True:
-            time.sleep(30)
-            if selected_stock.value:
+    def __init__(self, fixers, options, explicit, nobackups, show_diffs,
+                 input_base_dir='', output_dir='', append_suffix=''):
+        """
+        Args:
+            fixers: A list of fixers to import.
+            options: A dict with RefactoringTool configuration.
+            explicit: A list of fixers to run even if they are explicit.
+            nobackups: If true no backup '.bak' files will be created for those
+                files that are being refactored.
+            show_diffs: Should diffs of the refactoring be printed to stdout?
+            input_base_dir: The base directory for all input files.  This class
+                will strip this path prefix off of filenames before substituting
+                it with output_dir.  Only meaningful if output_dir is supplied.
+                All files processed by refactor() must start with this path.
+            output_dir: If supplied, all converted files will be written into
+                this directory tree instead of input_base_dir.
+            append_suffix: If supplied, all files output by this tool will have
+                this appended to their filename.  Useful for changing .py to
+                .py3 for example by passing append_suffix='3'.
+        """
+        self.nobackups = nobackups
+        self.show_diffs = show_diffs
+        if input_base_dir and not input_base_dir.endswith(os.sep):
+            input_base_dir += os.sep
+        self._input_base_dir = input_base_dir
+        self._output_dir = output_dir
+        self._append_suffix = append_suffix
+        super(StdoutRefactoringTool, self).__init__(fixers, options, explicit)
+
+    def log_error(self, msg, *args, **kwargs):
+        self.errors.append((msg, args, kwargs))
+        self.logger.error(msg, *args, **kwargs)
+
+    def write_file(self, new_text, filename, old_text, encoding):
+        orig_filename = filename
+        if self._output_dir:
+            if filename.startswith(self._input_base_dir):
+                filename = os.path.join(self._output_dir,
+                                        filename[len(self._input_base_dir):])
+            else:
+                raise ValueError('filename %s does not start with the '
+                                 'input_base_dir %s' % (
+                                         filename, self._input_base_dir))
+        if self._append_suffix:
+            filename += self._append_suffix
+        if orig_filename != filename:
+            output_dir = os.path.dirname(filename)
+            if not os.path.isdir(output_dir) and output_dir:
+                os.makedirs(output_dir)
+            self.log_message('Writing converted %s to %s.', orig_filename,
+                             filename)
+        if not self.nobackups:
+            # Make backup
+            backup = filename + ".bak"
+            if os.path.lexists(backup):
                 try:
-                    update_chart()
-                except Exception:
-                    pass
+                    os.remove(backup)
+                except OSError:
+                    self.log_message("Can't remove backup %s", backup)
+            try:
+                os.rename(filename, backup)
+            except OSError:
+                self.log_message("Can't rename %s to %s", filename, backup)
+        # Actually write the new file
+        write = super(StdoutRefactoringTool, self).write_file
+        write(new_text, filename, old_text, encoding)
+        if not self.nobackups:
+            shutil.copymode(backup, filename)
+        if orig_filename != filename:
+            # Preserve the file mode in the new output directory.
+            shutil.copymode(orig_filename, filename)
 
-    refresh_btn = ft.ElevatedButton("Refresh", on_click=lambda e: update_chart(), bgcolor="#3B82F6", color="white")
-    
-    controls = ft.Row([selected_stock, indicator_dropdown, alert_toggle, refresh_btn], spacing=15, wrap=True)
-    info_row = ft.Row([signal_text, predict_text, rec_text, status_text], spacing=30, wrap=True)
-    
-    page.add(
-        ft.Column([
-            ft.Text("PSX Pro Smart Trader Dashboard", size=28, weight="bold", color="#F8FAFC"),
-            controls,
-            info_row,
-            high_low_row,
-            table_container
-        ], spacing=15, expand=True)
-    )
-    
-    t = threading.Thread(target=live_loop, daemon=True)
-    t.start()
+    def print_output(self, old, new, filename, equal):
+        if equal:
+            self.log_message("No changes to %s", filename)
+        else:
+            self.log_message("Refactored %s", filename)
+            if self.show_diffs:
+                diff_lines = diff_texts(old, new, filename)
+                try:
+                    if self.output_lock is not None:
+                        with self.output_lock:
+                            for line in diff_lines:
+                                print(line)
+                            sys.stdout.flush()
+                    else:
+                        for line in diff_lines:
+                            print(line)
+                except UnicodeEncodeError:
+                    warn("couldn't encode %s's diff for your terminal" %
+                         (filename,))
+                    return
 
-ft.app(target=main)
+def warn(msg):
+    print("WARNING: %s" % (msg,), file=sys.stderr)
+
+
+def main(fixer_pkg, args=None):
+    """Main program.
+
+    Args:
+        fixer_pkg: the name of a package where the fixers are located.
+        args: optional; a list of command line arguments. If omitted,
+              sys.argv[1:] is used.
+
+    Returns a suggested exit status (0, 1, 2).
+    """
+    # Set up option parser
+    parser = optparse.OptionParser(usage="2to3 [options] file|dir ...")
+    parser.add_option("-d", "--doctests_only", action="store_true",
+                      help="Fix up doctests only")
+    parser.add_option("-f", "--fix", action="append", default=[],
+                      help="Each FIX specifies a transformation; default: all")
+    parser.add_option("-j", "--processes", action="store", default=1,
+                      type="int", help="Run 2to3 concurrently")
+    parser.add_option("-x", "--nofix", action="append", default=[],
+                      help="Prevent a transformation from being run")
+    parser.add_option("-l", "--list-fixes", action="store_true",
+                      help="List available transformations")
+    parser.add_option("-p", "--print-function", action="store_true",
+                      help="Modify the grammar so that print() is a function")
+    parser.add_option("-e", "--exec-function", action="store_true",
+                      help="Modify the grammar so that exec() is a function")
+    parser.add_option("-v", "--verbose", action="store_true",
+                      help="More verbose logging")
+    parser.add_option("--no-diffs", action="store_true",
+                      help="Don't show diffs of the refactoring")
+    parser.add_option("-w", "--write", action="store_true",
+                      help="Write back modified files")
+    parser.add_option("-n", "--nobackups", action="store_true", default=False,
+                      help="Don't write backups for modified files")
+    parser.add_option("-o", "--output-dir", action="store", type="str",
+                      default="", help="Put output files in this directory "
+                      "instead of overwriting the input files.  Requires -n.")
+    parser.add_option("-W", "--write-unchanged-files", action="store_true",
+                      help="Also write files even if no changes were required"
+                      " (useful with --output-dir); implies -w.")
+    parser.add_option("--add-suffix", action="store", type="str", default="",
+                      help="Append this string to all output filenames."
+                      " Requires -n if non-empty.  "
+                      "ex: --add-suffix='3' will generate .py3 files.")
+
+    # Parse command line arguments
+    refactor_stdin = False
+    flags = {}
+    options, args = parser.parse_args(args)
+    if options.write_unchanged_files:
+        flags["write_unchanged_files"] = True
+        if not options.write:
+            warn("--write-unchanged-files/-W implies -w.")
+        options.write = True
+    # If we allowed these, the original files would be renamed to backup names
+    # but not replaced.
+    if options.output_dir and not options.nobackups:
+        parser.error("Can't use --output-dir/-o without -n.")
+    if options.add_suffix and not options.nobackups:
+        parser.error("Can't use --add-suffix without -n.")
+
+    if not options.write and options.no_diffs:
+        warn("not writing files and not printing diffs; that's not very useful")
+    if not options.write and options.nobackups:
+        parser.error("Can't use -n without -w")
+    if options.list_fixes:
+        print("Available transformations for the -f/--fix option:")
+        for fixname in refactor.get_all_fix_names(fixer_pkg):
+            print(fixname)
+        if not args:
+            return 0
+    if not args:
+        print("At least one file or directory argument required.", file=sys.stderr)
+        print("Use --help to show usage.", file=sys.stderr)
+        return 2
+    if "-" in args:
+        refactor_stdin = True
+        if options.write:
+            print("Can't write to stdin.", file=sys.stderr)
+            return 2
+    if options.print_function:
+        flags["print_function"] = True
+
+    if options.exec_function:
+        flags["exec_function"] = True
+
+    # Set up logging handler
+    level = logging.DEBUG if options.verbose else logging.INFO
+    logging.basicConfig(format='%(name)s: %(message)s', level=level)
+    logger = logging.getLogger('lib2to3.main')
+
+    # Initialize the refactoring tool
+    avail_fixes = set(refactor.get_fixers_from_package(fixer_pkg))
+    unwanted_fixes = set(fixer_pkg + ".fix_" + fix for fix in options.nofix)
+    explicit = set()
+    if options.fix:
+        all_present = False
+        for fix in options.fix:
+            if fix == "all":
+                all_present = True
+            else:
+                explicit.add(fixer_pkg + ".fix_" + fix)
+        requested = avail_fixes.union(explicit) if all_present else explicit
+    else:
+        requested = avail_fixes.union(explicit)
+    fixer_names = requested.difference(unwanted_fixes)
+    input_base_dir = os.path.commonprefix(args)
+    if (input_base_dir and not input_base_dir.endswith(os.sep)
+        and not os.path.isdir(input_base_dir)):
+        # One or more similar names were passed, their directory is the base.
+        # os.path.commonprefix() is ignorant of path elements, this corrects
+        # for that weird API.
+        input_base_dir = os.path.dirname(input_base_dir)
+    if options.output_dir:
+        input_base_dir = input_base_dir.rstrip(os.sep)
+        logger.info('Output in %r will mirror the input directory %r layout.',
+                    options.output_dir, input_base_dir)
+    rt = StdoutRefactoringTool(
+            sorted(fixer_names), flags, sorted(explicit),
+            options.nobackups, not options.no_diffs,
+            input_base_dir=input_base_dir,
+            output_dir=options.output_dir,
+            append_suffix=options.add_suffix)
+
+    # Refactor all files and directories passed as arguments
+    if not rt.errors:
+        if refactor_stdin:
+            rt.refactor_stdin()
+        else:
+            try:
+                rt.refactor(args, options.write, options.doctests_only,
+                            options.processes)
+            except refactor.MultiprocessingUnsupported:
+                assert options.processes > 1
+                print("Sorry, -j isn't supported on this platform.",
+                      file=sys.stderr)
+                return 1
+        rt.summarize()
+
+    # Return error status (0 if rt.errors is zero)
+    return int(bool(rt.errors))
